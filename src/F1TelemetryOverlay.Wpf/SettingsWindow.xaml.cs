@@ -91,7 +91,8 @@ public partial class SettingsWindow : Window
 
     internal SettingsWindow(AppSettings settings, Func<AppSettings, (bool Ok, string Error)> save,
         Func<bool>? beginArrange = null, Action? endArrange = null,
-        Func<AppSettings>? currentSettings = null, Func<OverlayStatus>? statusProvider = null)
+        Func<AppSettings>? currentSettings = null, Func<OverlayStatus>? statusProvider = null,
+        Func<LayoutMode, bool>? selectLayout = null)
     {
         _initial = settings;
         _pendingPedalsOverlay = settings.PedalsOverlay;
@@ -104,9 +105,11 @@ public partial class SettingsWindow : Window
         _endArrange = endArrange;
         _currentSettings = currentSettings;
         _statusProvider = statusProvider;
+        _selectLayout = selectLayout;
         InitializeComponent();
         SourceInitialized += (_, _) => ApplyNativeChromeTheme();
         BuildOptions();
+        WireInstantChanges();
         CancelButton.Click += (_, _) => Close();
         SaveButton.Click += SaveClicked;
         RestoreButton.Click += RestoreDefaultsClicked;
@@ -166,6 +169,7 @@ public partial class SettingsWindow : Window
 
         BuildDashboardPage();
         BuildOverlaysPage();
+        BuildDrivingOptions();
         BuildConnectionPage();
         BuildAppearancePage();
         BuildShortcutsPage();
@@ -186,11 +190,15 @@ public partial class SettingsWindow : Window
         _pedalsPositionReset = true;
         _tyreWearPositionReset = true;
         _temperaturePositionReset = true;
-        ShowSnackbar("Defaults restored for this form.");
+        foreach (DrivingEditor editor in _drivingEditors.Values) editor.Reset = true;
+        ApplyInstantly();
+        ShowSnackbar("Defaults restored and applied.");
     }
 
     private void PopulateFromSettings(AppSettings settings)
     {
+        _loadingForm = true;
+        PopulateDriving(settings);
         _pendingTemperatureOverlay = settings.TemperatureOverlay;
         _temperaturePositionReset = false;
         _temperatureEnabled.IsChecked = settings.TemperatureOverlay.Enabled;
@@ -225,11 +233,12 @@ public partial class SettingsWindow : Window
         _toggleSteering.Text = settings.Shortcuts.ToggleSteering;
         _quit.Text = settings.Shortcuts.Quit;
         RefreshOverlayStatus();
+        _loadingForm = false;
     }
 
     private void SaveClicked(object sender, RoutedEventArgs e)
     {
-        SavePending(showSuccess: true);
+        ApplyInstantly();
     }
 
     private bool SavePending(bool showSuccess)
@@ -263,11 +272,12 @@ public partial class SettingsWindow : Window
                 };
             }
         }
-        if (!TryReadDouble(_transparency.Value, 0.2, 1, "Overlay transparency", out double transparency)
-            || !TryReadInt(_udpPort, 1, 65535, "UDP port", out int port)
-            || !TryReadDouble(_sensitivity.Value, 0.15, 0.9, "Lock-up sensitivity", out double sensitivity)
-            || !TryReadDouble(_duration.Value, 2, 15, "Graph duration", out double duration)
-            || !ValidateColors()) return false;
+        double transparency = _transparency.Value, sensitivity = _sensitivity.Value, duration = _duration.Value;
+        bool portValid = int.TryParse(_udpPort.Text, out int port) && port is >= 1 and <= 65535;
+        if (!portValid) port = _initial.UdpPort;
+        string color = _singleColor.Text.Trim();
+        bool colorValid = color.Length == 7 && color[0] == '#' && color.Skip(1).All(Uri.IsHexDigit);
+        if (!colorValid) color = _initial.LockupColors.Single;
 
         AppSettings candidate = new(
             _steeringDefault.IsChecked == true,
@@ -278,7 +288,7 @@ public partial class SettingsWindow : Window
             new ShortcutSettings(_toggleVisibility.Text.Trim(), _toggleLock.Text.Trim(), _toggleDemo.Text.Trim(),
                 _toggleSteering.Text.Trim(), _quit.Text.Trim()),
             _pendingLockupColorMode,
-            _pendingLockupColors with { Single = _singleColor.Text.Trim() })
+            _pendingLockupColors with { Single = color })
         {
             SteeringPosition = _steeringPosition.SelectedIndex == 1 ? SteeringPosition.Right : SteeringPosition.Left,
             TemperatureOverlay = _pendingTemperatureOverlay with
@@ -304,14 +314,16 @@ public partial class SettingsWindow : Window
             },
         };
 
+        candidate = WithDrivingSettings(candidate);
         (bool ok, string error) = _save(candidate);
         if (!ok)
         {
-            WpfMessageBox.Show(this, error, "Settings not saved", MessageBoxButton.OK, MessageBoxImage.Warning);
+            FooterHintText.Text = error + " Previous settings remain active.";
             return false;
         }
 
         _initial = _currentSettings?.Invoke() ?? candidate;
+        PopulateDriving(_initial);
         _pendingPedalsOverlay = _initial.PedalsOverlay;
         _pendingTyreWearOverlay = _initial.TyreWearOverlay;
         _pendingTemperatureOverlay = _initial.TemperatureOverlay;
@@ -322,6 +334,9 @@ public partial class SettingsWindow : Window
         _tyreWearPositionReset = false;
         if (showSuccess) ShowSnackbar("Settings saved successfully.");
         RefreshOverlayStatus();
+        FooterHintText.Text = !portValid ? "Enter a UDP port from 1 to 65535. Other changes are applied."
+            : !colorValid ? "Enter a colour such as #ffd84a. Other changes are applied."
+            : "Changes apply and save immediately.";
         return true;
     }
 
@@ -445,7 +460,7 @@ public partial class SettingsWindow : Window
         _dashboardOverlaySummary = summary;
         DashboardPage.Children.Add(Section("Connection", "Live state from the F1 25 UDP receiver.", status, details));
         DashboardPage.Children.Add(Section("Overlay summary", "Only enabled widgets are shown in-game.", summary));
-        DashboardPage.Children.Add(Section("Quick navigation", "Use the sidebar to tune a page, then save when ready.",
+        DashboardPage.Children.Add(Section("Quick navigation", "Use the sidebar to tune your overlays. Changes apply immediately.",
             NavigationHint("Overlays", "Arrange, enable, lock, scale, and set opacity."),
             NavigationHint("Connection", "Change the UDP port and confirm receiver state."),
             NavigationHint("Appearance", "Place steering and calibrate lock-up colour."),
@@ -512,7 +527,7 @@ public partial class SettingsWindow : Window
             Style = (Style)FindResource("PrimaryButtonStyle"),
             HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
             Padding = new Thickness(18, 10, 18, 10),
-            ToolTip = "Save the current form, then drag enabled overlays into place.",
+            ToolTip = "Drag enabled overlays into place. Positions save automatically.",
         };
         RegisterDynamicName("ArrangeOverlaysButton", _arrangeButton);
         _arrangeButton.Click += ArrangeOverlaysClicked;
@@ -569,7 +584,7 @@ public partial class SettingsWindow : Window
             Header = new TextBlock { Text = "Configure", Foreground = Brush("#D7DEE6"), FontWeight = FontWeights.SemiBold },
             Foreground = Brush("#F5F7FA"),
             Margin = new Thickness(0, 12, 0, 0),
-            IsExpanded = true,
+            IsExpanded = false,
         };
         StackPanel configureContent = new();
         configureContent.Children.Add(locked);
@@ -587,7 +602,8 @@ public partial class SettingsWindow : Window
         {
             write(read() with { Left = null, Top = null });
             resetPosition();
-            status.Text = "Position reset. Save changes to apply.";
+            ApplyInstantly();
+            status.Text = "Position reset.";
         };
         configureContent.Children.Add(reset);
         configure.Content = configureContent;
@@ -668,9 +684,9 @@ public partial class SettingsWindow : Window
 
     private void BuildAppearancePage()
     {
-        _steeringDefault.Content = "Enable steering by default";
+        _steeringDefault.Content = "Enable steering";
         FrameworkElement colour = ColorField(_singleColor, _initial.LockupColors.Single, out _);
-        AppearancePage.Children.Add(Section("Steering", "Choose the startup preference and which side of the graph carries the steering dial.",
+        AppearancePage.Children.Add(Section("Steering", "Show the steering dial and choose which side of the graph carries it.",
             _steeringDefault, Field("Steering circle position", _steeringPosition)));
         AppearancePage.Children.Add(Section("Graph", "These values apply to the existing input history graph.",
             Field("Graph duration (2 - 15 seconds)", _duration)));
@@ -703,7 +719,11 @@ public partial class SettingsWindow : Window
             string pedals = _pendingPedalsOverlay.Enabled ? "enabled" : "disabled";
             string tyres = _pendingTyreWearOverlay.Enabled ? "enabled" : "disabled";
             string temperatures = _pendingTemperatureOverlay.Enabled ? "enabled" : "disabled";
-            _dashboardOverlaySummary.Text = $"Pedals & inputs: {pedals}\nTyre wear: {tyres}\nTyres & brakes: {temperatures}";
+            string Driving(DrivingWidget kind) => _drivingEditors.TryGetValue(kind, out DrivingEditor? editor) &&
+                editor.Enabled.IsChecked == true ? "enabled" : "disabled";
+            _dashboardOverlaySummary.Text = $"Pedals & inputs: {pedals}\nTyre wear: {tyres}\nTyres & brakes: {temperatures}" +
+                $"\nLap & sectors: {Driving(DrivingWidget.Timing)}\nFuel: {Driving(DrivingWidget.Fuel)}" +
+                $"\nERS: {Driving(DrivingWidget.Ers)}\nWeather & tyres: {Driving(DrivingWidget.Weather)}";
         }
 
         RefreshCardStatus(_pendingPedalsOverlay, "PedalsStatusText");

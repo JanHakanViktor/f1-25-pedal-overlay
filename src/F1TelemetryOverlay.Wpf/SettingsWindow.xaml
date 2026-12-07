@@ -591,10 +591,10 @@
                 <DockPanel LastChildFill="True">
                     <StackPanel x:Name="FooterActions" DockPanel.Dock="Right" HorizontalAlignment="Right" Orientation="Horizontal">
                         <Button x:Name="RestoreButton" Content="Restore defaults" Width="128" Margin="0,0,10,0" HorizontalContentAlignment="Center" />
-                        <Button x:Name="CancelButton" Content="Cancel" Width="96" Margin="0,0,10,0" HorizontalContentAlignment="Center" />
-                        <Button x:Name="SaveButton" Content="Save changes" Foreground="#FFFFFF" Width="116" HorizontalContentAlignment="Center" IsDefault="True" Style="{StaticResource PrimaryButtonStyle}" />
+                        <Button x:Name="CancelButton" Content="Close" Width="96" Margin="0,0,10,0" HorizontalContentAlignment="Center" />
+                        <Button x:Name="SaveButton" Content="Apply" Visibility="Collapsed" Foreground="#FFFFFF" Width="116" HorizontalContentAlignment="Center" IsDefault="True" Style="{StaticResource PrimaryButtonStyle}" />
                     </StackPanel>
-                    <TextBlock x:Name="FooterHintText" MaxWidth="150" Margin="0,0,12,0" VerticalAlignment="Center" Text="Restore defaults changes this form; Save applies it." Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="11.5" />
+                    <TextBlock x:Name="FooterHintText" MaxWidth="150" Margin="0,0,12,0" VerticalAlignment="Center" Text="Changes apply and save immediately." Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="11.5" />
                 </DockPanel>
             </Border>
 

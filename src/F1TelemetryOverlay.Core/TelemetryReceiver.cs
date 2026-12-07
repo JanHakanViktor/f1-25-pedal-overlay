@@ -45,6 +45,13 @@ public sealed class TelemetryReceiver : IDisposable, IAsyncDisposable
 
     public event Action<OverlayStatus>? StatusChanged;
 
+    public event Action<SessionTelemetry>? SessionReceived;
+    public event Action<LapTelemetry>? LapsReceived;
+    public event Action<FuelTelemetry>? FuelReceived;
+    public event Action<ParticipantsTelemetry>? ParticipantsReceived;
+    public event Action<HistoryTelemetry>? HistoryReceived;
+    public event Action<TyreSetTelemetry>? TyreSetsReceived;
+
     public void Start()
     {
         lock (_gate)
@@ -188,6 +195,23 @@ public sealed class TelemetryReceiver : IDisposable, IAsyncDisposable
 
             long timestamp = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
             ReadOnlySpan<byte> packet = buffer.AsSpan(0, received);
+            SessionTelemetry? session = SessionPacketParser.ParseSession(packet, timestamp);
+            LapTelemetry? laps = SessionPacketParser.ParseLaps(packet, timestamp);
+            FuelTelemetry? fuel = SessionPacketParser.ParseFuel(packet, timestamp);
+            ParticipantsTelemetry? participants = SessionPacketParser.ParseParticipants(packet, timestamp);
+            HistoryTelemetry? history = SessionPacketParser.ParseHistory(packet, timestamp);
+            TyreSetTelemetry? tyreSets = fuel is null ? null : SessionPacketParser.ParseTyreSets(packet, timestamp);
+            if (session is not null || laps is not null || fuel is not null || participants is not null || history is not null)
+            {
+                if (MarkPacketReceived()) EmitStatus(ConnectionState.Connected, "F1 25 connected");
+                if (session is not null) SessionReceived?.Invoke(session);
+                if (laps is not null) LapsReceived?.Invoke(laps);
+                if (fuel is not null) FuelReceived?.Invoke(fuel);
+                if (tyreSets is not null) TyreSetsReceived?.Invoke(tyreSets);
+                if (participants is not null) ParticipantsReceived?.Invoke(participants);
+                if (history is not null) HistoryReceived?.Invoke(history);
+                continue;
+            }
             WheelMotionTelemetry? motion = F125PacketParser.ParseWheelMotion(packet, timestamp);
             if (motion is not null)
             {

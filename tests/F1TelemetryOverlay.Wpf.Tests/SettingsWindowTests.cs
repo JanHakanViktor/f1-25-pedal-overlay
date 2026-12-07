@@ -33,7 +33,7 @@ public sealed class SettingsWindowTests
                 ((CheckBox)window.FindName("TemperatureLockedToggle")!).IsChecked = true;
                 ((Slider)window.FindName("TemperatureOpacitySlider")!).Value = 0.8;
                 ((Slider)window.FindName("TemperatureScaleSlider")!).Value = 1.5;
-                Assert.Equal(0, saves);
+                Assert.True(saves > 0);
                 Invoke(window, "SaveClicked", [window, new RoutedEventArgs()]);
                 Assert.Equal(new OverlayWidgetSettings(true, true, 0.8, 1.5, null, null), current.TemperatureOverlay);
                 Assert.Equal(AppSettings.Default.PedalsOverlay, current.PedalsOverlay);
@@ -47,7 +47,7 @@ public sealed class SettingsWindowTests
                 Assert.Null(current.TemperatureOverlay.Left);
                 Assert.Null(current.TemperatureOverlay.Top);
                 Invoke(window, "RestoreDefaultsClicked", [window, new RoutedEventArgs()]);
-                Assert.True(current.TemperatureOverlay.Enabled);
+                Assert.False(current.TemperatureOverlay.Enabled);
                 Invoke(window, "SaveClicked", [window, new RoutedEventArgs()]);
                 Assert.Equal(AppSettings.Default.TemperatureOverlay, current.TemperatureOverlay);
                 window.Close();
@@ -329,7 +329,7 @@ public sealed class SettingsWindowTests
     }
 
     [Fact]
-    public void CancelClosesHubWithoutPersistingPendingCardChangesOnSta()
+    public void CloseKeepsImmediatelyAppliedCardChangesOnSta()
     {
         Exception? failure = null;
         Thread thread = new(() =>
@@ -344,7 +344,7 @@ public sealed class SettingsWindowTests
                 });
                 ((CheckBox)window.FindName("TyreWearEnabledToggle")!).IsChecked = true;
                 ((Button)window.FindName("CancelButton")!).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(0, saves);
+                Assert.True(saves > 0);
                 Assert.False(window.IsVisible);
             }
             catch (Exception exception)
@@ -359,7 +359,7 @@ public sealed class SettingsWindowTests
     }
 
     [Fact]
-    public void OverlayCardControlsStayPendingUntilSaveAndResetPositionOnSta()
+    public void OverlayCardControlsApplyImmediatelyAndResetPositionOnSta()
     {
         Exception? failure = null;
         Thread thread = new(() =>
@@ -382,7 +382,7 @@ public sealed class SettingsWindowTests
                 enabled.IsChecked = false;
                 scale.Value = 1.4;
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Null(candidate);
+                Assert.NotNull(candidate);
 
                 Invoke(window, "SaveClicked", new object?[] { window, new RoutedEventArgs() });
 
@@ -433,9 +433,9 @@ public sealed class SettingsWindowTests
                 scale.Value = 1.2;
                 Invoke(window, "SaveClicked", new object?[] { window, new RoutedEventArgs() });
 
-                Assert.Equal(2, saves.Count);
-                Assert.Equal(900, saves[1].PedalsOverlay.Left);
-                Assert.Equal(901, saves[1].PedalsOverlay.Top);
+                Assert.Equal(3, saves.Count);
+                Assert.Equal(900, saves[^1].PedalsOverlay.Left);
+                Assert.Equal(901, saves[^1].PedalsOverlay.Top);
                 window.Close();
             }
             catch (Exception exception)

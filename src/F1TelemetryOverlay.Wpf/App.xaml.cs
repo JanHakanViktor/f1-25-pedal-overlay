@@ -45,7 +45,7 @@ public partial class App : System.Windows.Application
     internal bool IsLocked => IsEnabledOverlayLocked();
     internal bool IsSteeringEnabled => _steeringEnabled;
     internal bool IsDemoEnabled => _demoEnabled;
-    internal bool IsOverlayVisible => _overlay?.IsVisible == true || _tyreOverlay?.IsVisible == true || _temperatureOverlay?.IsVisible == true;
+    internal bool IsOverlayVisible => _overlay?.IsVisible == true || _tyreOverlay?.IsVisible == true || _temperatureOverlay?.IsVisible == true || _drivingWindows.Values.Any(w => w.IsVisible);
     internal bool IsTemperatureEnabled => _settings.TemperatureOverlay.Enabled;
     internal bool IsTyreWearEnabled => _settings.TyreWearOverlay.Enabled;
     internal bool IsTyreWearVisible => _tyreOverlay?.IsVisible == true;
@@ -96,6 +96,7 @@ public partial class App : System.Windows.Application
         _temperatureOverlay = new TemperatureWindow(this);
         _temperatureOverlay.DragCompleted += SaveTemperaturePosition;
         PositionTemperatureOverlay(_temperatureOverlay, _settings.TemperatureOverlay);
+        InitializeDriving();
         ApplyOverlayVisibility();
 
         _tray = new TrayController(this);
@@ -107,6 +108,7 @@ public partial class App : System.Windows.Application
         _receiver.TyreWearReceived += ReceiveTyreWear;
         _receiver.TemperaturesReceived += ReceiveTemperatures;
         _receiver.StatusChanged += ReceiveStatus;
+        ConnectDriving(_receiver);
         _receiver.Start();
 
         if (HasArgument(e.Args, "--demo")
@@ -114,6 +116,7 @@ public partial class App : System.Windows.Application
         {
             SetDemoEnabled(true);
         }
+        if (HasArgument(e.Args, "--hub")) OpenSettings();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -121,6 +124,8 @@ public partial class App : System.Windows.Application
         EndArrangeOverlays();
         _demoTimer?.Stop();
         _receiver?.Dispose();
+        _drivingTimer?.Stop();
+        foreach (DrivingWindow window in _drivingWindows.Values) window.Close();
         _shortcutManager?.Dispose();
         _tray?.Dispose();
         _tyreOverlay?.Close();
@@ -171,11 +176,12 @@ public partial class App : System.Windows.Application
             PedalsOverlay = _settings.PedalsOverlay with { Locked = locked },
             TyreWearOverlay = _settings.TyreWearOverlay with { Locked = locked },
             TemperatureOverlay = _settings.TemperatureOverlay with { Locked = locked },
+            Driving = _settings.Driving.Map(widget => widget with { Locked = locked }),
         };
         // Keep the in-memory state authoritative even if the settings file is
         // temporarily unavailable. This makes lock/unlock deterministic for
         // the current session and avoids a half-locked pair of widgets.
-        _settings = candidate;
+        _settings = candidate = CaptureLayout(candidate);
         try
         {
             if (_settingsStore is not null) _settings = _settingsStore.Save(candidate);
@@ -191,6 +197,7 @@ public partial class App : System.Windows.Application
         _overlay?.SetLocked(_settings.PedalsOverlay.Locked);
         _tyreOverlay?.SetLocked(_settings.TyreWearOverlay.Locked);
         _temperatureOverlay?.SetLocked(_settings.TemperatureOverlay.Locked);
+        foreach (DrivingWindow window in _drivingWindows.Values) window.SetLocked(locked);
         _tray?.Refresh();
     }
 
@@ -226,6 +233,7 @@ public partial class App : System.Windows.Application
     internal void SetDemoEnabled(bool enabled)
     {
         _demoEnabled = enabled;
+        _drivingState.Clear();
         _demoTimer?.Stop();
         _demoTimer = null;
         _temperatureOverlay?.ClearTemperatures();
@@ -292,9 +300,14 @@ public partial class App : System.Windows.Application
 
         _settingsWindow = new SettingsWindow(_settings, candidate =>
         {
+            bool newlyEnabled = (! _settings.PedalsOverlay.Enabled && candidate.PedalsOverlay.Enabled)
+                || (!_settings.TyreWearOverlay.Enabled && candidate.TyreWearOverlay.Enabled)
+                || (!_settings.TemperatureOverlay.Enabled && candidate.TemperatureOverlay.Enabled)
+                || Enum.GetValues<DrivingWidget>().Any(k => !_settings.Driving.Get(k).Enabled && candidate.Driving.Get(k).Enabled);
             bool ok = TrySaveSettings(candidate, out string error);
+            if (ok && newlyEnabled) ShowOverlay();
             return (ok, error);
-        }, BeginArrangeOverlays, EndArrangeOverlays, () => _settings, () => LastStatus);
+        }, BeginArrangeOverlays, EndArrangeOverlays, () => _settings, () => LastStatus, SelectLayoutMode);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -311,6 +324,7 @@ public partial class App : System.Windows.Application
         _overlay.SetArrangeMode(true);
         _tyreOverlay.SetArrangeMode(true);
         _temperatureOverlay?.SetArrangeMode(true);
+        foreach (DrivingWindow window in _drivingWindows.Values) window.SetArrangeMode(true);
         _settingsWindow?.SetArrangeMode(true);
         ApplyOverlayVisibility();
         _tray?.Refresh();
@@ -324,6 +338,7 @@ public partial class App : System.Windows.Application
         _overlay?.SetArrangeMode(false);
         _tyreOverlay?.SetArrangeMode(false);
         _temperatureOverlay?.SetArrangeMode(false);
+        foreach (DrivingWindow window in _drivingWindows.Values) window.SetArrangeMode(false);
         _settingsWindow?.SetArrangeMode(false);
         _overlaysVisible = _arrangePreviousOverlaysVisible;
         ApplyOverlayVisibility();
@@ -344,7 +359,7 @@ public partial class App : System.Windows.Application
             return false;
         }
 
-        AppSettings sanitized = SanitizeCandidate(candidate);
+        AppSettings sanitized = SanitizeCandidate(CaptureLayout(candidate));
         if (!_shortcutManager.TryReplace(sanitized.Shortcuts, HandleShortcut, out error)) return false;
 
         AppSettings previous = _settings;
@@ -368,8 +383,13 @@ public partial class App : System.Windows.Application
         _receiver?.LockupSensitivity = _settings.LockupSensitivity;
         if (_settings.UdpPort != _udpPort) RestartReceiver(_settings.UdpPort);
         _overlay?.ApplySettings(_settings);
+        if (previous.SteeringEnabledByDefault != _settings.SteeringEnabledByDefault)
+            SetSteeringEnabled(_settings.SteeringEnabledByDefault);
         _tyreOverlay?.ApplySettings(_settings);
         _temperatureOverlay?.ApplySettings(_settings);
+        ApplyDrivingSettings();
+        if (_overlay is not null) PositionOverlay(_overlay, _settings.PedalsOverlay);
+        if (_tyreOverlay is not null) PositionTyreOverlay(_tyreOverlay, _settings.TyreWearOverlay);
         if (_temperatureOverlay is not null &&
             (previous.TemperatureOverlay.Left != _settings.TemperatureOverlay.Left ||
              previous.TemperatureOverlay.Top != _settings.TemperatureOverlay.Top))
@@ -410,6 +430,7 @@ public partial class App : System.Windows.Application
         if (_demoEnabled) return;
         _lastTyreWear = telemetry;
         _tyreOverlay?.UpdateWear(telemetry);
+        _drivingState.Receive(telemetry);
     }
 
     private void ReceiveStatus(OverlayStatus status)
@@ -433,6 +454,7 @@ public partial class App : System.Windows.Application
         _receiver?.Dispose();
         _udpPort = port;
         _lastStatus = WaitingStatus(port);
+        _drivingState.Clear();
         _temperatureOverlay?.ClearTemperatures();
         _receiver = new TelemetryReceiver(port)
         {
@@ -442,6 +464,7 @@ public partial class App : System.Windows.Application
         _receiver.TyreWearReceived += ReceiveTyreWear;
         _receiver.TemperaturesReceived += ReceiveTemperatures;
         _receiver.StatusChanged += ReceiveStatus;
+        ConnectDriving(_receiver);
         _receiver.Start();
     }
 
@@ -471,6 +494,11 @@ public partial class App : System.Windows.Application
 
     private void ApplyOverlayVisibility()
     {
+        foreach ((DrivingWidget kind, DrivingWindow window) in _drivingWindows)
+        {
+            if (_overlaysVisible && _settings.Driving.Get(kind).Enabled) window.ShowInactive();
+            else window.Hide();
+        }
         if (_overlaysVisible)
         {
             if (_settings.PedalsOverlay.Enabled) _overlay?.ShowInactive();
@@ -518,6 +546,7 @@ public partial class App : System.Windows.Application
 
     private void PersistPosition(AppSettings candidate)
     {
+        candidate = CaptureLayout(candidate);
         // Retain a successful drag in memory even when the file cannot be
         // written; the next drag or settings save can retry persistence.
         _settings = candidate;
@@ -537,7 +566,9 @@ public partial class App : System.Windows.Application
     }
 
     private bool IsEnabledOverlayLocked() =>
-        (_settings.PedalsOverlay.Enabled || _settings.TyreWearOverlay.Enabled || _settings.TemperatureOverlay.Enabled) &&
+        (_settings.PedalsOverlay.Enabled || _settings.TyreWearOverlay.Enabled || _settings.TemperatureOverlay.Enabled ||
+            Enum.GetValues<DrivingWidget>().Any(k => _settings.Driving.Get(k).Enabled)) &&
+        Enum.GetValues<DrivingWidget>().All(k => !_settings.Driving.Get(k).Enabled || _settings.Driving.Get(k).Locked) &&
         (!_settings.PedalsOverlay.Enabled || _settings.PedalsOverlay.Locked) &&
         (!_settings.TyreWearOverlay.Enabled || _settings.TyreWearOverlay.Locked) &&
         (!_settings.TemperatureOverlay.Enabled || _settings.TemperatureOverlay.Locked);
