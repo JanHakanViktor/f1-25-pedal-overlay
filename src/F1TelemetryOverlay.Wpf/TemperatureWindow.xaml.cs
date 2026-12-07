@@ -345,8 +345,8 @@ internal sealed class TemperatureSurface : FrameworkElement
                 CornerRadius - 1, CornerRadius - 1);
         }
 
-        double top = cell.Top + Math.Max(4, cell.Height * 0.10);
-        double rowHeight = Math.Max(17, cell.Height * 0.39);
+        double top = cell.Top + 2;
+        double rowHeight = (cell.Height - 4) / 2;
         DrawMetric(drawingContext, cell, top, rowHeight, "T",
             TemperatureVisuals.DisplayText(wheel?.SurfaceCelsius), surfaceColor, hasValue);
         DrawMetric(drawingContext, cell, top + rowHeight, rowHeight, "B",
@@ -356,24 +356,22 @@ internal sealed class TemperatureSurface : FrameworkElement
     private static void DrawMetric(DrawingContext drawingContext, Rect cell, double top, double rowHeight,
         string glyph, string value, Color color, bool hasValue)
     {
-        double glyphRadius = Math.Clamp(rowHeight * 0.22, 3.5, 6);
-        Point glyphCenter = new(cell.Left + Math.Max(11, cell.Width * 0.18), top + rowHeight / 2);
-        drawingContext.DrawEllipse(
-            Brush(Color.FromArgb(hasValue ? (byte)48 : (byte)25, color.R, color.G, color.B)),
-            new WpfPen(Brush(Color.FromArgb(hasValue ? (byte)220 : (byte)125, color.R, color.G, color.B)), 0.9),
-            glyphCenter, glyphRadius, glyphRadius);
-
-        FormattedText glyphText = Text(glyph, Math.Clamp(rowHeight * 0.25, 6.5, 9),
-            Brush(Color.FromArgb(238, 242, 246, 250)), FontWeights.Bold);
+        // Small row labels leave the panel width to the temperature itself.
+        FormattedText glyphText = Text(glyph, 9,
+            Brush(Color.FromArgb(210, 222, 230, 238)), FontWeights.SemiBold);
         drawingContext.DrawText(glyphText,
-            new Point(glyphCenter.X - glyphText.Width / 2, glyphCenter.Y - glyphText.Height / 2));
+            new Point(cell.Left + 5, top + (rowHeight - glyphText.Height) / 2));
 
-        FormattedText valueText = Text(value, Math.Clamp(rowHeight * 0.47, 10, 16),
-            Brush(hasValue ? Color.FromArgb(246, color.R, color.G, color.B) : Color.FromArgb((byte)MutedAlpha, 182, 192, 203)),
-            FontWeights.SemiBold);
-        double valueLeft = glyphCenter.X + glyphRadius + Math.Max(5, cell.Width * 0.06);
+        WpfBrush valueBrush = Brush(hasValue
+            ? Color.FromArgb(246, color.R, color.G, color.B)
+            : Color.FromArgb(MutedAlpha, 182, 192, 203));
+        double availableWidth = cell.Width - 23;
+        FormattedText valueText = Text(value, 20, valueBrush, FontWeights.Bold);
+        // Keep unusually large readings inside the panel without truncation.
+        if (valueText.Width > availableWidth)
+            valueText = Text(value, 20 * availableWidth / valueText.Width, valueBrush, FontWeights.Bold);
         drawingContext.DrawText(valueText,
-            new Point(valueLeft, top + (rowHeight - valueText.Height) / 2));
+            new Point(cell.Right - 5 - valueText.Width, top + (rowHeight - valueText.Height) / 2));
     }
 
     private static FormattedText Text(string value, double size, WpfBrush brush, FontWeight weight) =>

@@ -43,6 +43,11 @@ public static partial class SettingsSanitizer
                 Color(colors, "both", defaults.LockupColors.Both),
                 Color(colors, "single", defaults.LockupColors.Single)))
         {
+            Driving = ReadDriving(GetObject(input, "driving"), DrivingWidgets.Default),
+            LayoutMode = Enum.TryParse(String(input, "layoutMode"), true, out LayoutMode mode) && Enum.IsDefined(mode)
+                ? mode : LayoutMode.Automatic,
+            ActiveLayout = Enum.TryParse(String(input, "activeLayout"), true, out SessionLayout active) && Enum.IsDefined(active)
+                ? active : SessionLayout.Practice,
             SteeringPosition = String(input, "steeringPosition") == "right"
                 ? SteeringPosition.Right
                 : SteeringPosition.Left,
@@ -60,8 +65,45 @@ public static partial class SettingsSanitizer
                 defaults.TemperatureOverlay.Opacity),
         };
 
+        JsonElement layouts = GetObject(input, "layouts");
+        if (layouts.ValueKind == JsonValueKind.Object)
+        {
+            SessionLayouts fallback = SessionLayouts.Create(sanitized);
+            sanitized = sanitized with { Layouts = new(
+                ReadPreset(GetObject(layouts, "practice"), fallback.Practice),
+                ReadPreset(GetObject(layouts, "qualifying"), fallback.Qualifying),
+                ReadPreset(GetObject(layouts, "race"), fallback.Race)) };
+            // A file written before the weather widget existed has no top-level
+            // value for it. Take the active layout's value so the visible widgets
+            // and the stored layout agree on first launch.
+            if (!TryGet(GetObject(input, "driving"), "weather", out _))
+                sanitized = sanitized with { Driving = sanitized.Driving with
+                    { Weather = sanitized.Layouts.Get(sanitized.ActiveLayout).Driving.Weather } };
+        }
         return sanitized;
     }
+
+    private static DrivingWidgets ReadDriving(JsonElement input, DrivingWidgets fallback)
+    {
+        OverlayWidgetSettings fuel = OverlayWidget(GetObject(input, "fuel"), fallback.Fuel, fallback.Fuel.Opacity);
+        // ERS used to share the fuel widget. Older files inherit that widget's
+        // visibility and styling so splitting it never hides the deploy mode;
+        // the new window starts at its own default position.
+        OverlayWidgetSettings ersFallback = TryGet(input, "fuel", out _) && !TryGet(input, "ers", out _)
+            ? fallback.Ers with { Enabled = fuel.Enabled, Locked = fuel.Locked, Opacity = fuel.Opacity, Scale = fuel.Scale }
+            : fallback.Ers;
+        return new(
+            OverlayWidget(GetObject(input, "timing"), fallback.Timing, fallback.Timing.Opacity),
+            fuel,
+            OverlayWidget(GetObject(input, "ers"), ersFallback, ersFallback.Opacity),
+            OverlayWidget(GetObject(input, "weather"), fallback.Weather, fallback.Weather.Opacity));
+    }
+
+    private static LayoutPreset ReadPreset(JsonElement input, LayoutPreset fallback) => new(
+        OverlayWidget(GetObject(input, "pedals"), fallback.Pedals, fallback.Pedals.Opacity),
+        OverlayWidget(GetObject(input, "tyreWear"), fallback.TyreWear, fallback.TyreWear.Opacity),
+        OverlayWidget(GetObject(input, "temperature"), fallback.Temperature, fallback.Temperature.Opacity),
+        ReadDriving(GetObject(input, "driving"), fallback.Driving));
 
     public static AppSettings Sanitize(string? json)
     {

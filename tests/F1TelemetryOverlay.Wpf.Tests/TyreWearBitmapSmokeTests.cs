@@ -40,10 +40,10 @@ public sealed class TyreWearBitmapSmokeTests
 
                 // The progress arc's midpoint is sampled at each expected
                 // visual position: top FL/FR, bottom RL/RR.
-                AssertBand(bitmap, 64, 64, 12, 0x42, 0xE3, 0x7C);
-                AssertBand(bitmap, 192, 64, 45, 0xFF, 0xD8, 0x4A);
-                AssertBand(bitmap, 64, 192, 62, 0xFF, 0x8A, 0x2A);
-                AssertBand(bitmap, 192, 192, 78, 0xFF, 0x42, 0x61);
+                AssertBand(bitmap, 64, 64, 12, 0x6F, 0xE0, 0x70);
+                AssertBand(bitmap, 192, 64, 45, 0xEC, 0xD9, 0x4F);
+                AssertBand(bitmap, 64, 192, 62, 0xFF, 0xB4, 0x50);
+                AssertBand(bitmap, 192, 192, 78, 0xFF, 0x84, 0x57);
             }
             catch (Exception exception)
             {

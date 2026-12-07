@@ -31,10 +31,12 @@ internal static class TyreWearVisuals
     internal static string ColorFor(double percentage)
     {
         double value = ClampPercentage(percentage);
-        return value < GreenEnd ? Green
-            : value < YellowEnd ? Yellow
-            : value < OrangeEnd ? Orange
-            : Red;
+        string start = value <= 50 ? Green : Yellow;
+        string end = value <= 50 ? Yellow : Red;
+        double fraction = value <= 50 ? value / 50 : (value - 50) / 50;
+        int Channel(int offset) => (int)Math.Round(Convert.ToInt32(start.Substring(offset, 2), 16) * (1 - fraction)
+            + Convert.ToInt32(end.Substring(offset, 2), 16) * fraction, MidpointRounding.AwayFromZero);
+        return $"#{Channel(1):x2}{Channel(3):x2}{Channel(5):x2}";
     }
 
     internal static string DisplayText(double? percentage)

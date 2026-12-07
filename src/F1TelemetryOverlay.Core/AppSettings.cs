@@ -69,6 +69,10 @@ public sealed record AppSettings(
     LockupColorMode LockupColorMode,
     LockupColorSettings LockupColors)
 {
+    public DrivingWidgets Driving { get; init; } = DrivingWidgets.Default;
+    public LayoutMode LayoutMode { get; init; } = LayoutMode.Automatic;
+    public SessionLayout ActiveLayout { get; init; } = SessionLayout.Practice;
+    public SessionLayouts? Layouts { get; init; }
     // Added as an init-only property so existing settings files and callers
     // using the original positional constructor remain source-compatible.
     public SteeringPosition SteeringPosition { get; init; } = SteeringPosition.Left;

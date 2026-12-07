@@ -17,13 +17,11 @@ public sealed class TyreWearVisualsTests
 
     [Theory]
     [InlineData(0, TyreWearVisuals.Green)]
-    [InlineData(39.99, TyreWearVisuals.Green)]
-    [InlineData(40, TyreWearVisuals.Yellow)]
-    [InlineData(54.99, TyreWearVisuals.Yellow)]
-    [InlineData(55, TyreWearVisuals.Orange)]
-    [InlineData(69.99, TyreWearVisuals.Orange)]
-    [InlineData(70, TyreWearVisuals.Red)]
-    public void PaletteUsesExclusiveUpperBoundaries(double percentage, string expected) =>
+    [InlineData(25, "#a1de63")]
+    [InlineData(50, TyreWearVisuals.Yellow)]
+    [InlineData(75, "#ff8d56")]
+    [InlineData(100, TyreWearVisuals.Red)]
+    public void PaletteBlendsContinuously(double percentage, string expected) =>
         Assert.Equal(expected, TyreWearVisuals.ColorFor(percentage));
 
     [Theory]
